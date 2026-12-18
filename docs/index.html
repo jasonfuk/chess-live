@@ -54,7 +54,7 @@ h2{font-size:19px;margin:0 0 4px}
 #cam video{width:100%;height:100%;object-fit:cover;display:block}
 #camState{position:absolute;left:10px;bottom:10px;background:rgba(0,0,0,.65);color:#fff;padding:5px 12px;border-radius:20px;font-size:13px;display:flex;align-items:center;gap:8px}
 #camState i{width:9px;height:9px;border-radius:50%;background:#7ddc8a;flex:none}
-#camState.move i{background:#ffc43d}#camState.read i{background:var(--acc);animation:pulse 1s infinite}
+#camState{max-width:calc(100% - 20px)}#camState.move i{background:#ffc43d}#camState.err i{background:var(--acc)}#camState.read i{background:var(--acc);animation:pulse 1s infinite}
 @keyframes pulse{50%{opacity:.3}}
 #code,#apikey{font:16px Sora,sans-serif;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
 @media(prefers-reduced-motion:reduce){#camState.read i{animation:none}}
@@ -348,7 +348,9 @@ $('play').onclick=()=>{if(!best)return;const m=best.m;best=null;moveP(m.from,m.t
 // board reading: images go to this site's server, which asks Claude
 let reading=false,code='';
 try{code=localStorage.getItem('chess-live-code')||''}catch(e){}
-function setStatus(t,err){$('status').textContent=t;$('status').className=err?'err':'';$('preview').style.display='flex'}
+let lastErrSaid='',announceNext=false;
+function setStatus(t,err){$('status').textContent=t;$('status').className=err?'err':'';$('preview').style.display='flex';
+  if(stream){camMode(err?'err':'',t,err?8000:3000,true);if(err&&t!==lastErrSaid){lastErrSaid=t;say(t)}}}
 async function toJpeg(src){
   const bmp=await createImageBitmap(src);const k=Math.min(1,1568/Math.max(bmp.width,bmp.height));
   const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
@@ -356,8 +358,8 @@ async function toJpeg(src){
   return new Promise(r=>c.toBlob(r,'image/jpeg',0.85));
 }
 const b64=blob=>new Promise((ok,bad)=>{const fr=new FileReader();fr.onload=()=>ok(String(fr.result).split(',')[1]);fr.onerror=bad;fr.readAsDataURL(blob)});
-$('photo').addEventListener('change',async()=>{const f=$('photo').files[0];$('photo').value='';if(!f)return;unlockVoice();readImage(f)});
-$('reread').onclick=()=>{if(img)readImage(img)};
+$('photo').addEventListener('change',async()=>{const f=$('photo').files[0];$('photo').value='';if(!f)return;unlockVoice();announceNext=true;lastErrSaid='';readImage(f)});
+$('reread').onclick=()=>{if(img){announceNext=true;lastErrSaid='';readImage(img)}};
 $('code').value=code;
 // where boards are read: this site's own server if it has one, otherwise straight from the browser with the visitor's key
 let apiKey='';try{apiKey=localStorage.getItem('chess-live-key')||''}catch(e){}
@@ -404,7 +406,7 @@ async function readInBrowser(data){
 }
 $('codeSave').onclick=()=>{code=$('code').value.trim();try{localStorage.setItem('chess-live-code',code)}catch(e){}$('codeRow').hidden=true;if(img)readImage(img)};
 async function readImage(src){
-  if(reading)return false;reading=true;$('reread').disabled=true;camMode('read','Reading the board…');
+  if(reading)return false;reading=true;$('reread').disabled=true;camMode('read','Reading the board…',0,true);
   setStatus('Reading the board…');
   try{
     const jpg=await toJpeg(src);img=jpg;$('thumb').src=URL.createObjectURL(jpg);
@@ -422,8 +424,14 @@ async function readImage(src){
     }
     if(res.error){setStatus(res.error,true);return false}
     const nb=res.ranks.map(r=>r.split(''));
-    if(toPlace(nb)===toPlace(S.b)){setStatus('No change on the board yet.');return true}
-    const seen=findMove(nb);
+    const first=announceNext;announceNext=false;
+    if(toPlace(nb)===toPlace(S.b)){
+      if(!first){setStatus('No change on the board yet. Watching for a move.');return true}
+      lastErrSaid='';changed();const w=S.turn==='w'?'White':'Black';
+      setStatus(`I can see the board. ${w} to move.`+(res.note?' Claude noted: '+String(res.note):''));
+      if($('coach').checked){const bad=check();if(bad){$('err').textContent=bad;say('I can see the board. '+bad)}else{pendingIntro='I can see the board. ';$('go').click()}}else say(`I can see the board. ${w} to move.`);
+      return true}
+    lastErrSaid='';const seen=findMove(nb);
     push();S.b=nb;
     if(seen){S.turn=seen.turn;S.ep=seen.ep}else if(res.toMove==='w'||res.toMove==='b')S.turn=res.toMove;
     changed();
@@ -435,7 +443,7 @@ async function readImage(src){
     return true;
   }catch(e){
     console.error(e);setStatus('Something went wrong reading the board. Check your connection and try again.',true);return false;
-  }finally{reading=false;$('reread').disabled=false;camMode('','Watching for a move')}
+  }finally{reading=false;$('reread').disabled=false}
 }
 
 // live camera: watch for movement, wait for the scene to settle, then read it once
@@ -443,17 +451,31 @@ const video=$('video');let stream=null,loop=null,prevSig=null,stillSince=0,lastR
 // a 96x72 grey thumbnail is compared frame to frame; we count pixels that changed clearly
 const SW=96,SH=72,N=SW*SH,PIX=28,MOTION=Math.round(N*0.02),CHANGE=10,STILL_MS=1300;
 const small=document.createElement('canvas');small.width=SW;small.height=SH;const sctx=small.getContext('2d',{willReadFrequently:true});
-function camMode(cls,text){if(!stream)return;$('camState').className=cls;$('camText').textContent=text}
+let camHold=0;
+function camMode(cls,text,hold=0,force=false){if(!stream)return;const now=performance.now();if(!force&&now<camHold)return;$('camState').className=cls;$('camText').textContent=text;camHold=hold?now+hold:0}
 function sig(){sctx.drawImage(video,0,0,SW,SH);const d=sctx.getImageData(0,0,SW,SH).data,g=new Uint8Array(N);for(let i=0;i<N;i++)g[i]=(d[i*4]*3+d[i*4+1]*6+d[i*4+2])/10;return g}
 function diff(a,b){let c=0;for(let i=0;i<N;i++)if(Math.abs(a[i]-b[i])>PIX)c++;return c}
 function grab(){const k=Math.min(1,1568/Math.max(video.videoWidth,video.videoHeight)),c=document.createElement('canvas');c.width=Math.round(video.videoWidth*k);c.height=Math.round(video.videoHeight*k);c.getContext('2d').drawImage(video,0,0,c.width,c.height);return new Promise(r=>c.toBlob(r,'image/jpeg',0.85))}
 async function readFrame(){if(reading||!stream)return;const blob=await grab();if(blob)readImage(blob)}
+// cameras have grain and small wobble, so "still" is judged against this camera's own recent quiet level
+let hist=[],motionSince=0,warned=false;
 function tick(){
   if(!stream||video.readyState<2||reading)return;
   const g=sig(),m=prevSig?diff(g,prevSig):N,now=performance.now();prevSig=g;
-  if(m>MOTION){stillSince=now;moved=true;camMode('move','Movement… waiting for it to settle');return}
+  hist.push(m);if(hist.length>40)hist.shift();
+  const base=hist.length>8?[...hist].sort((a,b)=>a-b)[Math.floor(hist.length*0.2)]:0;
+  const thr=Math.max(MOTION,base*2+40);
+  if(m>thr){
+    if(!motionSince)motionSince=now;
+    stillSince=now;moved=true;
+    if(now-motionSince>9000&&!warned){warned=true;const t='I keep seeing movement. Prop the phone up so it stays still, or tap Read now.';camMode('move',t,6000,true);say(t)}
+    else camMode('move','Movement… waiting for it to settle');
+    return;
+  }
+  motionSince=0;
   if(now-stillSince<STILL_MS)return;
-  if(!lastReadSig||(moved&&diff(g,lastReadSig)>CHANGE)){lastReadSig=g;moved=false;readFrame()}
+  const c=lastReadSig?diff(g,lastReadSig):N;
+  if(!lastReadSig||(moved&&c>Math.max(CHANGE,base))){lastReadSig=g;moved=false;warned=false;readFrame()}
   else{moved=false;camMode('','Watching for a move')}
 }
 async function keepAwake(){try{if(stream&&'wakeLock' in navigator&&document.visibilityState==='visible')wake=await navigator.wakeLock.request('screen')}catch(e){}}
@@ -469,13 +491,13 @@ async function startCam(){
   }
   video.srcObject=stream;$('cam').hidden=false;await video.play().catch(()=>{});
   $('live').disabled=false;$('live').textContent='Stop camera';$('readNow').hidden=false;
-  prevSig=null;lastReadSig=null;stillSince=performance.now();moved=false;camMode('','Hold steady…');
+  prevSig=null;lastReadSig=null;hist=[];motionSince=0;warned=false;announceNext=true;lastErrSaid='';stillSince=performance.now();moved=false;camMode('','Hold steady…');
   loop=setInterval(tick,250);keepAwake();
   say('Camera on. I will tell you the best move each time the board changes.');
 }
 function stopCam(){clearInterval(loop);loop=null;stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;$('cam').hidden=true;$('readNow').hidden=true;$('live').textContent='Start live camera';wake?.release?.().catch(()=>{});wake=null}
 $('live').onclick=()=>{unlockVoice();stream?stopCam():startCam()};
-$('readNow').onclick=()=>{unlockVoice();if(stream){lastReadSig=sig();readFrame()}};
+$('readNow').onclick=()=>{unlockVoice();if(stream){announceNext=true;lastErrSaid='';lastReadSig=sig();readFrame()}};
 
 // work out which legal move (by either side) turns the old position into the new one
 function findMove(nb){
