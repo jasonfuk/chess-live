@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess Live</title>
+<meta name="description" content="Point your phone at a real chessboard. Chess Live watches for moves, reads the position with Claude and says the best move out loud.">
+<meta name="theme-color" content="#1d2a3a">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f6fa,#0e141c);--card:light-dark(#fff,#16202b);--ink:light-dark(#121821,#e8eef5);--mute:light-dark(#5a6676,#93a1b3);--line:light-dark(#dbe1ea,#263241);--lt:#eaeff5;--dk:#7097c0;--frame:#1d2a3a;--acc:#ff5a4e;--accink:#fff}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Sora,system-ui,sans-serif;overflow-x:clip}
+header{max-width:1240px;margin:0 auto;padding:20px 16px 8px}
+h1{font-size:clamp(28px,5vw,44px);line-height:1.05;margin:0 0 6px;font-weight:700}
+header p{margin:0;color:var(--mute);max-width:62ch}
+main{max-width:1240px;margin:0 auto;padding:12px 16px 40px;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:28px;align-items:start}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr);gap:16px}.panel{display:contents}#s1{order:-1}section.step{margin-bottom:0}}
+
+/* board */
+.frame{width:100%;max-width:640px;margin:0 auto;padding:clamp(6px,1.6vw,12px);border-radius:16px;background:linear-gradient(160deg,#2a3b50,var(--frame));box-shadow:0 18px 50px rgba(15,30,55,.35),inset 0 1px 0 rgba(255,255,255,.08)}
+.wrap{position:relative;aspect-ratio:1;border-radius:6px;overflow:hidden;contain:layout paint}
+#squares{position:absolute;inset:0;display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);touch-action:none;user-select:none;-webkit-user-select:none}
+#squares .sq{position:relative;border:0;border-radius:0;padding:0;margin:0;min-height:0;display:block;background:none;font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#squares .sq.l{background:var(--lt)}#squares .sq.d{background:var(--dk)}
+.sq.sel::after{content:"";position:absolute;inset:0;background:rgba(255,90,78,.42);pointer-events:none}
+.sq.over::before{content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 4px rgba(255,255,255,.95);pointer-events:none}
+.sq.hl::after{content:"";position:absolute;inset:0;background:rgba(255,196,60,.55);pointer-events:none}
+.sq:hover::before{content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 3px rgba(255,255,255,.7);pointer-events:none}
+.sq:focus-visible{outline:3px solid var(--acc);outline-offset:-3px;z-index:2}
+.sq .c{position:absolute;font:700 clamp(8px,1.6vw,11px)/1 Sora,sans-serif;pointer-events:none}
+.sq .r{top:4px;left:4px}.sq .f{bottom:3px;right:4px}
+.sq.l .c{color:var(--dk)}.sq.d .c{color:var(--lt)}
+#pieces{position:absolute;inset:0;pointer-events:none}
+.pc{position:absolute;left:0;top:0;width:12.5%;height:12.5%;padding:1.2%;will-change:transform;filter:drop-shadow(0 2px 2px rgba(0,0,0,.28))}
+.pc img{width:100%;height:100%;display:block}
+.pc.ghost{opacity:.3;filter:none}
+.pc.gone{opacity:0;scale:.6;transition:opacity .25s ease .3s,scale .25s ease .3s}
+.pc.drag{z-index:5;scale:1.18;transition:none}
+.pc.lift{z-index:3;filter:drop-shadow(0 10px 8px rgba(0,0,0,.35))}
+
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;justify-content:center}
+button,.btn{font:600 15px Sora,sans-serif;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+button:focus-visible,.btn:focus-within{outline:3px solid var(--acc);outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+.primary{background:var(--acc);border-color:var(--acc);color:var(--accink)}
+section.step{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:16px}
+h2{font-size:19px;margin:0 0 4px}
+.hint{color:var(--mute);font-size:14px;margin:0 0 12px}
+#photo{display:none}
+#cam{position:relative;border-radius:12px;overflow:hidden;background:#000;aspect-ratio:4/3;margin-bottom:12px}
+#cam video{width:100%;height:100%;object-fit:cover;display:block}
+#camState{position:absolute;left:10px;bottom:10px;background:rgba(0,0,0,.65);color:#fff;padding:5px 12px;border-radius:20px;font-size:13px;display:flex;align-items:center;gap:8px}
+#camState i{width:9px;height:9px;border-radius:50%;background:#7ddc8a;flex:none}
+#camState.move i{background:#ffc43d}#camState.read i{background:var(--acc);animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.3}}
+#code,#apikey{font:16px Sora,sans-serif;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+@media(prefers-reduced-motion:reduce){#camState.read i{animation:none}}
+.btn.big{min-height:56px;font-size:17px;width:100%}
+#preview{display:none;margin-top:12px;gap:12px;align-items:center}
+#preview img{width:96px;height:96px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+#status{font-size:14px;color:var(--mute)}
+#status.err{color:var(--acc)}
+.pal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.pal button{padding:4px;min-height:50px;background:var(--lt);border-color:transparent}
+.pal button img{width:100%;max-width:40px;height:auto;display:block;margin:auto}
+.pal button.on{box-shadow:0 0 0 3px var(--acc)}
+.chk{display:flex;gap:10px;align-items:center;margin-top:12px;font-size:14px;cursor:pointer}.chk input{width:20px;height:20px;accent-color:var(--acc)}
+.pal .x{font:600 13px Sora,sans-serif;color:#1b2430}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{border:0;border-radius:0}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#result{display:none}
+#move{font-size:clamp(40px,7vw,56px);font-weight:700;line-height:1.05;color:var(--acc)}
+#moveText{font-size:16px;margin:4px 0 10px}
+#evalbar{height:12px;border-radius:6px;background:#151a22;overflow:hidden;border:1px solid var(--line)}
+#evalbar div{height:100%;background:#fff;width:50%;transition:width .4s}
+#evalText{font-size:14px;color:var(--mute);margin-top:6px}
+#pv{font-size:14px;margin-top:8px;color:var(--mute)}
+#pv b{color:var(--ink)}
+#err{color:var(--acc);font-size:14px;margin-top:8px;min-height:1em}
+.sample{font-size:13px;color:var(--mute);text-align:center;margin-top:8px}
+footer{max-width:1240px;margin:0 auto;padding:0 16px 30px;color:var(--mute);font-size:13px}
+@media(prefers-reduced-motion:reduce){#evalbar div{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Chess Live</h1>
+  <p>Point your camera at your board. When a move is made, Claude reads the position and the Stockfish engine says the best reply out loud.</p>
+</header>
+<main>
+  <div>
+    <div class="frame">
+      <div class="wrap">
+        <div id="squares" role="grid" aria-label="Chessboard"></div>
+        <div id="pieces" aria-hidden="true"></div>
+      </div>
+    </div>
+    <div class="bar">
+      <button id="flip" type="button">Flip view</button>
+      <button id="rot" type="button" title="Use this if the photo was read upside down">Turn pieces 180°</button>
+      <button id="undo" type="button">Undo</button>
+      <button id="start" type="button">Start position</button>
+      <button id="clear" type="button">Clear</button>
+    </div>
+    <p class="sample" id="sampleNote">Showing the starting position. Start the camera, or drag the pieces to match your board.</p>
+  </div>
+
+  <div class="panel">
+    <section class="step" id="s1">
+      <h2>1. Point your camera at the board</h2>
+      <p class="hint">Prop your phone above the board so all 64 squares are in view. The app waits until a move is made and hands are out of the way, then reads the board and says the best move.</p>
+      <div id="cam" hidden><video id="video" playsinline muted autoplay></video><div id="camState"><i></i><span id="camText">Starting camera…</span></div></div>
+      <button id="live" class="btn big primary" type="button">Start live camera</button>
+      <div class="row">
+        <button id="readNow" type="button" hidden>Read now</button>
+        <label class="btn" for="photo">Use a photo instead</label>
+        <button type="button" id="voice" aria-pressed="true">Voice coach: on</button>
+      </div>
+      <label class="chk"><input type="checkbox" id="coach" checked> After each read, find the best move straight away</label>
+      <div id="keyBox" hidden>
+        <div class="row"><label for="apikey">Your Claude API key</label><input id="apikey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…"><button id="keySave" type="button" class="primary">Save key</button></div>
+        <p class="hint" style="margin-top:6px">Saved only in this browser on this device and sent only to Claude. Create one at <a href="https://console.anthropic.com/settings/keys">console.anthropic.com</a>.</p>
+      </div>
+      <button id="keyEdit" type="button" hidden style="margin-top:10px">Change API key</button>
+      <div class="row" id="codeRow" hidden><label for="code">Access code</label><input id="code" type="password" autocomplete="off"><button id="codeSave" type="button">Save</button></div>
+      <input id="photo" type="file" accept="image/*" capture="environment">
+      <div id="preview"><img id="thumb" alt="Last image read"><div><div id="status"></div><button id="reread" type="button" style="margin-top:6px">Read again</button></div></div>
+    </section>
+
+    <section class="step">
+      <h2>2. Check the position</h2>
+      <p class="hint">Drag pieces with your finger to move them, or tap a piece and then a square. Drag a piece off the board to remove it. To add pieces, pick one below and tap squares; pick Move to go back to moving.</p>
+      <div class="pal" id="pal"></div>
+      <div class="row">
+        <span>To move:</span>
+        <div class="seg" id="turn"><button type="button" data-t="w" aria-pressed="true">White</button><button type="button" data-t="b" aria-pressed="false">Black</button></div>
+      </div>
+    </section>
+
+    <section class="step">
+      <h2>3. Best move</h2>
+      <div class="row" style="margin-top:0">
+        <button id="go" class="primary" type="button">Find best move</button>
+        <div class="seg" id="think"><button type="button" data-d="2000" aria-pressed="false">Fast</button><button type="button" data-d="5000" aria-pressed="true">Strong</button><button type="button" data-d="12000" aria-pressed="false">Deep</button></div>
+      </div>
+      <label class="chk"><input type="checkbox" id="auto"> Find the best move automatically after each legal move</label>
+      <div id="err"></div>
+      <div id="result">
+        <div id="move"></div>
+        <div id="moveText"></div>
+        <div class="row" style="margin:0 0 14px">
+          <button id="replay" type="button">Replay move</button>
+          <button id="play" type="button">Play it on the board</button>
+          <button id="say" type="button">Say it again</button>
+        </div>
+        <div id="evalbar"><div></div></div>
+        <div id="evalText"></div>
+        <div id="pv"></div>
+      </div>
+    </section>
+  </div>
+</main>
+<footer>Engine: Stockfish 10 (GPL), running on your device. Pieces: cburnett set (GPL). Board reading by Claude, which can misread busy scenes, so check step 2.</footer>
+
+<script src="pieces.js"></script>
+<script src="chess.js"></script>
+<script>
+{
+const FILES='abcdefgh';
+const START='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
+const $=id=>document.getElementById(id);
+const IMG={};for(const k in window.PIECE_SVG)IMG[k]='data:image/svg+xml,'+encodeURIComponent(window.PIECE_SVG[k]);
+const key=p=>(p===p.toUpperCase()?'w':'b')+p.toUpperCase();
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let S={b:fromFen(START),turn:'w',flip:false,think:5000,voice:true};
+let undo=[],tool='m',sel=null,drag=null,suppress=false,best=null,img=null,engine=null,busy=false,animT=[];
+
+function fromFen(p){const b=[];for(const r of p.split('/')){const row=[];for(const ch of r){if(/\d/.test(ch))for(let i=0;i<+ch;i++)row.push('.');else row.push(ch)}while(row.length<8)row.push('.');b.push(row.slice(0,8))}while(b.length<8)b.push(Array(8).fill('.'));return b.slice(0,8)}
+function toPlace(b){return b.map(r=>{let s='',n=0;for(const c of r){if(c==='.')n++;else{if(n)s+=n;n=0;s+=c}}return s+(n||'')}).join('/')}
+function castling(b){const at=sq=>b[8-+sq[1]][FILES.indexOf(sq[0])];let c='';
+  if(at('e1')==='K'){if(at('h1')==='R')c+='K';if(at('a1')==='R')c+='Q'}
+  if(at('e8')==='k'){if(at('h8')==='r')c+='k';if(at('a8')==='r')c+='q'}return c||'-'}
+function fen(){return toPlace(S.b)+' '+S.turn+' '+castling(S.b)+' '+(S.ep||'-')+' 0 1'}
+function push(){undo.push(JSON.stringify({b:S.b,turn:S.turn,ep:S.ep||'-'}));S.ep='-';if(undo.length>100)undo.shift()}
+const sqName=(r,f)=>FILES[f]+(8-r);
+const rf=n=>[8-+n[1],FILES.indexOf(n[0])];
+function pieceName(p){return (p===p.toUpperCase()?'white ':'black ')+{k:'king',q:'queen',r:'rook',b:'bishop',n:'knight',p:'pawn'}[p.toLowerCase()]}
+function xy(r,f){return S.flip?[7-f,7-r]:[f,r]}
+function place(el,r,f){const[x,y]=xy(r,f);el.style.transform=`translate(${x*100}%,${y*100}%)`}
+
+// squares: built once per orientation; only labels and highlights change after that
+const sqEls={};
+function buildSquares(){
+  const out=[];
+  for(let vr=0;vr<8;vr++)for(let vf=0;vf<8;vf++){
+    const r=S.flip?7-vr:vr,f=S.flip?7-vf:vf,n=sqName(r,f);
+    const lab=(vf===0?`<span class="c r">${8-r}</span>`:'')+(vr===7?`<span class="c f">${FILES[f]}</span>`:'');
+    out.push(`<button type="button" class="sq ${(r+f)%2?'d':'l'}" data-n="${n}" data-r="${r}" data-f="${f}">${lab}</button>`);
+  }
+  $('squares').innerHTML=out.join('');
+  for(const el of $('squares').children)sqEls[el.dataset.n]=el;
+  labelSquares();
+}
+function labelSquares(){for(const n in sqEls){const[r,f]=rf(n),p=S.b[r][f];sqEls[n].setAttribute('aria-label',n+(p==='.'?' empty':' '+pieceName(p)))}}
+function highlight(){for(const n in sqEls)sqEls[n].classList.toggle('hl',!!best&&(best.from===n||best.to===n))}
+
+// pieces: one absolutely positioned element per piece, moved by transform
+const pcEls={};
+function drawPieces(b){
+  const layer=$('pieces');layer.textContent='';
+  for(const k in pcEls)delete pcEls[k];
+  for(let r=0;r<8;r++)for(let f=0;f<8;f++){const p=b[r][f];if(p==='.')continue;
+    const el=document.createElement('div');el.className='pc';const im=document.createElement('img');im.src=IMG[key(p)];im.alt='';im.draggable=false;el.append(im);
+    place(el,r,f);layer.append(el);pcEls[sqName(r,f)]=el}
+}
+function render(){
+  stopAnim();drawPieces(S.b);labelSquares();highlight();markSel();
+  $('auto').checked=!!S.auto;
+  for(const b of $('turn').children)b.setAttribute('aria-pressed',b.dataset.t===S.turn);
+  for(const b of $('think').children)b.setAttribute('aria-pressed',+b.dataset.d===S.think);
+  $('undo').disabled=!undo.length;
+}
+function note(t){$('sampleNote').textContent=t}
+function changed(){best=null;sel=null;$('result').style.display='none';$('err').textContent='';render();save()}
+
+// palette
+const PAL=['K','Q','R','B','N','P','m','k','q','r','b','n','p','.'];
+$('pal').innerHTML=PAL.map(p=>p==='m'?'<button type="button" data-p="m" aria-label="Move pieces"><span class="x">Move</span></button>':`<button type="button" data-p="${p}" aria-label="${p==='.'?'eraser':pieceName(p)}">${p==='.'?'<span class="x">Erase</span>':`<img src="${IMG[key(p)]}" alt="">`}</button>`).join('');
+function markTool(){for(const b of $('pal').querySelectorAll('button'))b.classList.toggle('on',b.dataset.p===tool)}
+$('pal').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;tool=b.dataset.p;sel=null;markSel();markTool()});
+function markSel(){for(const n in sqEls)sqEls[n].classList.toggle('sel',n===sel)}
+
+// moving pieces: legal moves for the side to move are played (turn switches); anything else is a free edit
+function moveP(from,to,anim){
+  const[r1,f1]=rf(from),[r2,f2]=rf(to),p=S.b[r1][f1];if(p==='.')return;
+  let legal=null;
+  try{const g=new Chess(fen());const m=g.move({from,to,promotion:'q'});if(m)legal={g,m}}catch(e){}
+  push();
+  if(legal){const parts=legal.g.fen().split(' ');S.b=fromFen(parts[0]);S.ep=parts[3];S.turn=S.turn==='w'?'b':'w';
+    note(`${legal.m.san} played. ${S.turn==='w'?'White':'Black'} to move.`)}
+  else{S.b[r2][f2]=p;S.b[r1][f1]='.';note('Moved freely (not a legal move for the side to move), so the turn stays the same.')}
+  changed();
+  if(anim&&pcEls[to]){slide(pcEls[to],from,to,280);const m=legal?.m;
+    if(m&&(m.flags.includes('k')||m.flags.includes('q'))){const rank=from[1],ks=m.flags.includes('k'),rt=(ks?'f':'d')+rank;if(pcEls[rt])slide(pcEls[rt],(ks?'h':'a')+rank,rt,280)}}
+  if(legal&&S.auto)setTimeout(()=>$('go').click(),anim?300:0);
+}
+function removeAt(n){const[r,f]=rf(n);push();S.b[r][f]='.';note('Piece removed. Undo puts it back.');changed()}
+function sqAt(x,y){const R=$('squares').getBoundingClientRect();const vx=Math.floor((x-R.left)/R.width*8),vy=Math.floor((y-R.top)/R.height*8);
+  if(vx<0||vx>7||vy<0||vy>7)return null;return sqName(S.flip?7-vy:vy,S.flip?7-vx:vx)}
+function clearPreview(){if(best){best=null;$('result').style.display='none';render()}}
+let overEl=null;
+function setOver(n){const el=n?sqEls[n]:null;if(el===overEl)return;overEl?.classList.remove('over');overEl=el;el?.classList.add('over')}
+
+const SQ=$('squares');
+SQ.addEventListener('pointerdown',e=>{
+  if(e.button>0||tool!=='m')return;
+  clearPreview();
+  const n=sqAt(e.clientX,e.clientY);if(!n)return;const[r,f]=rf(n);
+  drag={piece:S.b[r][f]!=='.',n,x:e.clientX,y:e.clientY,on:false,el:pcEls[n],id:e.pointerId};
+  try{SQ.setPointerCapture(e.pointerId)}catch(_){}
+});
+SQ.addEventListener('pointermove',e=>{
+  if(!drag||e.pointerId!==drag.id)return;
+  if(!drag.on){if(!drag.piece||Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<6)return;drag.on=true;sel=null;markSel();stopAnim();drag.el.classList.add('drag');drag.el.style.transition='none'}
+  const R=SQ.getBoundingClientRect(),s=R.width/8;
+  drag.el.style.transform=`translate(${e.clientX-R.left-s/2}px,${e.clientY-R.top-s/2}px)`;
+  setOver(sqAt(e.clientX,e.clientY));
+});
+function endDrag(e,cancel){
+  if(!drag||e.pointerId!==drag.id)return;const d=drag;drag=null;setOver(null);
+  suppress=true;setTimeout(()=>suppress=false,60);
+  if(!d.on){if(!cancel)tapMove(d.n);return}
+  d.el.classList.remove('drag');
+  const to=cancel?d.n:sqAt(e.clientX,e.clientY);
+  if(!to)removeAt(d.n);
+  else if(to===d.n){const[r,f]=rf(d.n);place(d.el,r,f)}
+  else moveP(d.n,to,false);
+}
+SQ.addEventListener('pointerup',e=>endDrag(e,false));
+SQ.addEventListener('pointercancel',e=>endDrag(e,true));
+
+function tapMove(n){
+  clearPreview();const[r,f]=rf(n),here=S.b[r][f];
+  if(sel&&sel!==n){const[sr,sf]=rf(sel),mine=S.b[sr][sf];
+    const same=here!=='.'&&(here===here.toUpperCase())===(mine===mine.toUpperCase());
+    if(same){sel=n;markSel();return}
+    const from=sel;sel=null;moveP(from,n,true);return}
+  sel=(sel===n||here==='.')?null:n;markSel();
+}
+// taps (and keyboard): select-then-move in Move mode, or place the picked piece
+SQ.addEventListener('click',e=>{
+  if(suppress)return;const b=e.target.closest('.sq');if(!b)return;
+  const r=+b.dataset.r,f=+b.dataset.f,n=b.dataset.n,here=S.b[r][f];
+  if(tool==='m'){tapMove(n);return}
+  const v=here===tool?'.':tool;
+  push();
+  if(best){S.b[r][f]=v;changed();}else{
+    S.b[r][f]=v;pcEls[n]?.remove();delete pcEls[n];
+    if(v!=='.'){const el=document.createElement('div');el.className='pc';const im=document.createElement('img');im.src=IMG[key(v)];im.alt='';el.append(im);place(el,r,f);$('pieces').append(el);pcEls[n]=el}
+    b.setAttribute('aria-label',n+(v==='.'?' empty':' '+pieceName(v)));
+    $('undo').disabled=false;$('err').textContent='';save();
+  }
+  note('');
+});
+$('auto').addEventListener('change',()=>{S.auto=$('auto').checked;save()});
+$('turn').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;S.turn=b.dataset.t;changed()});
+$('think').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;S.think=+b.dataset.d;for(const x of $('think').children)x.setAttribute('aria-pressed',x===b);save()});
+$('flip').onclick=()=>{S.flip=!S.flip;buildSquares();if(best){highlight();animateBest(false)}else render();save()};
+$('rot').onclick=()=>{push();S.b=S.b.slice().reverse().map(r=>r.slice().reverse());changed()};
+$('undo').onclick=()=>{if(!undo.length)return;const u=JSON.parse(undo.pop());if(Array.isArray(u))S.b=u;else{S.b=u.b;S.turn=u.turn;S.ep=u.ep}note('');changed()};
+$('start').onclick=()=>{push();S.b=fromFen(START);S.turn='w';changed()};
+$('clear').onclick=()=>{push();S.b=fromFen('8/8/8/8/8/8/8/8');changed()};
+
+// move animation
+function stopAnim(){animT.forEach(clearTimeout);animT=[]}
+function slide(el,fromN,toN,ms){
+  const[r1,f1]=rf(fromN),[r2,f2]=rf(toN);
+  el.style.transition='none';place(el,r1,f1);el.classList.add('lift');
+  if(reduce||!ms){place(el,r2,f2);el.classList.remove('lift');return}
+  el.getBoundingClientRect();
+  el.style.transition=`transform ${ms}ms cubic-bezier(.45,.05,.25,1)`;
+  place(el,r2,f2);
+  animT.push(setTimeout(()=>{el.classList.remove('lift');el.style.transition=''},ms+20));
+}
+function animateBest(animate=true){
+  if(!best)return;
+  stopAnim();drawPieces(S.b);
+  const m=best.m,ms=animate?650:0;
+  const mover=pcEls[m.from];if(!mover)return;
+  // faint ghost left on the starting square
+  const ghost=mover.cloneNode(true);ghost.className='pc ghost';ghost.style.transition='none';$('pieces').insertBefore(ghost,$('pieces').firstChild);
+  const go=()=>{
+    const cap=pcEls[m.to];if(cap&&cap!==mover){if(ms)cap.classList.add('gone');else cap.remove()}
+    slide(mover,m.from,m.to,ms);
+    if(m.flags.includes('k')||m.flags.includes('q')){const rank=m.from[1],ks=m.flags.includes('k');const rook=pcEls[(ks?'h':'a')+rank];if(rook)slide(rook,(ks?'h':'a')+rank,(ks?'f':'d')+rank,ms)}
+    if(m.promotion){const swap=()=>{mover.querySelector('img').src=IMG[(m.color)+m.promotion.toUpperCase()]};ms?animT.push(setTimeout(swap,ms)):swap()}
+  };
+  if(ms)animT.push(setTimeout(go,250));else go();
+}
+$('replay').onclick=()=>animateBest(true);
+$('play').onclick=()=>{if(!best)return;const m=best.m;best=null;moveP(m.from,m.to,false);if(m.promotion&&m.promotion!=='q'){const[r,f]=rf(m.to);S.b[r][f]=m.color==='w'?m.promotion.toUpperCase():m.promotion;render();save()}};
+
+// board reading: images go to this site's server, which asks Claude
+let reading=false,code='';
+try{code=localStorage.getItem('chess-live-code')||''}catch(e){}
+function setStatus(t,err){$('status').textContent=t;$('status').className=err?'err':'';$('preview').style.display='flex'}
+async function toJpeg(src){
+  const bmp=await createImageBitmap(src);const k=Math.min(1,1568/Math.max(bmp.width,bmp.height));
+  const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
+  c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);bmp.close?.();
+  return new Promise(r=>c.toBlob(r,'image/jpeg',0.85));
+}
+const b64=blob=>new Promise((ok,bad)=>{const fr=new FileReader();fr.onload=()=>ok(String(fr.result).split(',')[1]);fr.onerror=bad;fr.readAsDataURL(blob)});
+$('photo').addEventListener('change',async()=>{const f=$('photo').files[0];$('photo').value='';if(!f)return;unlockVoice();readImage(f)});
+$('reread').onclick=()=>{if(img)readImage(img)};
+$('code').value=code;
+// where boards are read: this site's own server if it has one, otherwise straight from the browser with the visitor's key
+let apiKey='';try{apiKey=localStorage.getItem('chess-live-key')||''}catch(e){}
+let mode='server';
+const configP=fetch('api/config').then(r=>{if(!r.ok)throw 0;return r.json()}).then(c=>{if(c.needsCode&&!code)$('codeRow').hidden=false}).catch(()=>{mode='browser';showKey(!apiKey)});
+function showKey(open){$('keyBox').hidden=!open;$('keyEdit').hidden=open||mode!=='browser';if(open)$('apikey').value=apiKey}
+$('keyEdit').onclick=()=>showKey(true);
+$('keySave').onclick=()=>{apiKey=$('apikey').value.trim();try{localStorage.setItem('chess-live-key',apiKey)}catch(e){}showKey(!apiKey);setStatus(apiKey?'Key saved. Start the camera or use a photo.':'Add your key to read boards.',!apiKey);if(apiKey&&img)readImage(img)};
+const PROMPT=`You are reading a photo of a physical chess position. Identify every piece on the 64 squares.
+Work out the board's orientation: use printed coordinates (a-h, 1-8) if visible; otherwise remember that the square in each player's bottom-right corner (h1 for White, a8 for Black) is light, and that White usually starts on ranks 1-2. White/light pieces are White, black/dark pieces are Black. Ignore hands, clocks and pieces that are off the board.
+"ranks" are 8 strings of exactly 8 characters, rank 8 first down to rank 1, each going from file a to file h. Use K Q R B N P for White, k q r b n p for Black, "." for an empty square.
+"toMove" is "w" or "b" only if the photo clearly shows whose turn it is (for example a pressed clock), otherwise "unknown".
+"boardVisible" is false if no chessboard is clearly visible, or a hand or object covers part of it.
+"note" is one short sentence about anything you were unsure of, or "".`;
+const SCHEMA={type:'object',properties:{boardVisible:{type:'boolean'},ranks:{type:'array',items:{type:'string'}},toMove:{type:'string',enum:['w','b','unknown']},note:{type:'string'}},required:['boardVisible','ranks','toMove','note'],additionalProperties:false};
+let Anthropic=null;
+async function readInBrowser(data){
+  if(!Anthropic)Anthropic=(await import('./anthropic.js')).default;
+  const client=new Anthropic({apiKey,dangerouslyAllowBrowser:true});
+  try{
+    const response=await client.beta.messages.create({
+      model:'claude-opus-5-5',max_tokens:16000,
+      betas:['server-side-fallback-2026-07-01'],fallbacks:'default',
+      output_config:{effort:'medium',format:{type:'json_schema',schema:SCHEMA}},
+      messages:[{role:'user',content:[{type:'image',source:{type:'base64',media_type:'image/jpeg',data}},{type:'text',text:PROMPT}]}],
+    });
+    if(response.stop_reason==='refusal')return{error:'Claude could not read this photo. Try another one.'};
+    if(response.stop_reason==='max_tokens')return{error:'Reading the board took too long. Try again.'};
+    const text=response.content.find(b=>b.type==='text')?.text;
+    if(!text)return{error:'No answer came back. Try again.'};
+    const out=JSON.parse(text);
+    if(!out.boardVisible)return{error:'The board isn\'t fully visible. Clear the view and hold the camera above the board.'};
+    if(!Array.isArray(out.ranks)||out.ranks.length!==8||!out.ranks.every(r=>/^[KQRBNPkqrbnp.]{8}$/.test(r)))return{error:'The board couldn\'t be read clearly. Try better light or a straighter angle.'};
+    return{ranks:out.ranks,toMove:out.toMove==='unknown'?null:out.toMove,note:out.note||''};
+  }catch(err){
+    if(err instanceof Anthropic.CredentialsError||err instanceof Anthropic.AuthenticationError)return{error:'Claude rejected your API key. Check it and save it again.',needKey:true};
+    if(err instanceof Anthropic.PermissionDeniedError)return{error:'This API key isn\'t allowed to use the model. Check your Console account.',needKey:true};
+    if(err instanceof Anthropic.RateLimitError)return{error:'Too many requests, or your account hit its limit. Try again shortly.'};
+    if(err instanceof Anthropic.BadRequestError)return{error:'Claude refused the request: '+(err.error?.error?.message||err.message)+' (If it mentions credit, add credit in the Console.)'};
+    if(err instanceof Anthropic.APIConnectionError)return{error:'Couldn\'t reach Claude. Check your internet connection.'};
+    if(err instanceof Anthropic.APIError)return{error:`Claude had a problem (${err.status}). Try again.`};
+    throw err;
+  }
+}
+$('codeSave').onclick=()=>{code=$('code').value.trim();try{localStorage.setItem('chess-live-code',code)}catch(e){}$('codeRow').hidden=true;if(img)readImage(img)};
+async function readImage(src){
+  if(reading)return false;reading=true;$('reread').disabled=true;camMode('read','Reading the board…');
+  setStatus('Reading the board…');
+  try{
+    const jpg=await toJpeg(src);img=jpg;$('thumb').src=URL.createObjectURL(jpg);
+    await configP;
+    let res;
+    if(mode==='browser'){
+      if(!apiKey){showKey(true);setStatus('Add your Claude API key below to read boards.',true);return false}
+      res=await readInBrowser(await b64(jpg));
+      if(res.needKey)showKey(true);
+    }else{
+      const r=await fetch('api/read-board',{method:'POST',headers:{'Content-Type':'application/json','X-Access-Code':code},body:JSON.stringify({image:await b64(jpg),mediaType:'image/jpeg'})});
+      res=await r.json().catch(()=>({error:'The server sent a bad answer.'}));
+      if(r.status===401){$('codeRow').hidden=false;setStatus('This site needs an access code. Enter it below.',true);return false}
+      if(!r.ok&&!res.error)res.error='Something went wrong reading the board.';
+    }
+    if(res.error){setStatus(res.error,true);return false}
+    const nb=res.ranks.map(r=>r.split(''));
+    if(toPlace(nb)===toPlace(S.b)){setStatus('No change on the board yet.');return true}
+    const seen=findMove(nb);
+    push();S.b=nb;
+    if(seen){S.turn=seen.turn;S.ep=seen.ep}else if(res.toMove==='w'||res.toMove==='b')S.turn=res.toMove;
+    changed();
+    const who=S.turn==='w'?'White':'Black';
+    const saw=seen?`${seen.color} played ${seen.m.san}. `:'';
+    note(saw?saw+who+' to move.':'');
+    setStatus((saw||'Board read. ')+`${who} to move. Check the board matches and fix any squares.`+(res.note?' Claude noted: '+String(res.note):''));
+    if($('coach').checked){const bad=check();if(bad){$('err').textContent=bad;say((seen?spoken(seen.m,seen.color)+'. ':'')+bad)}else{pendingIntro=seen?spoken(seen.m,seen.color)+'. ':'';$('go').click()}}
+    return true;
+  }catch(e){
+    console.error(e);setStatus('Something went wrong reading the board. Check your connection and try again.',true);return false;
+  }finally{reading=false;$('reread').disabled=false;camMode('','Watching for a move')}
+}
+
+// live camera: watch for movement, wait for the scene to settle, then read it once
+const video=$('video');let stream=null,loop=null,prevSig=null,stillSince=0,lastReadSig=null,wake=null,moved=false;
+// a 96x72 grey thumbnail is compared frame to frame; we count pixels that changed clearly
+const SW=96,SH=72,N=SW*SH,PIX=28,MOTION=Math.round(N*0.02),CHANGE=10,STILL_MS=1300;
+const small=document.createElement('canvas');small.width=SW;small.height=SH;const sctx=small.getContext('2d',{willReadFrequently:true});
+function camMode(cls,text){if(!stream)return;$('camState').className=cls;$('camText').textContent=text}
+function sig(){sctx.drawImage(video,0,0,SW,SH);const d=sctx.getImageData(0,0,SW,SH).data,g=new Uint8Array(N);for(let i=0;i<N;i++)g[i]=(d[i*4]*3+d[i*4+1]*6+d[i*4+2])/10;return g}
+function diff(a,b){let c=0;for(let i=0;i<N;i++)if(Math.abs(a[i]-b[i])>PIX)c++;return c}
+function grab(){const k=Math.min(1,1568/Math.max(video.videoWidth,video.videoHeight)),c=document.createElement('canvas');c.width=Math.round(video.videoWidth*k);c.height=Math.round(video.videoHeight*k);c.getContext('2d').drawImage(video,0,0,c.width,c.height);return new Promise(r=>c.toBlob(r,'image/jpeg',0.85))}
+async function readFrame(){if(reading||!stream)return;const blob=await grab();if(blob)readImage(blob)}
+function tick(){
+  if(!stream||video.readyState<2||reading)return;
+  const g=sig(),m=prevSig?diff(g,prevSig):N,now=performance.now();prevSig=g;
+  if(m>MOTION){stillSince=now;moved=true;camMode('move','Movement… waiting for it to settle');return}
+  if(now-stillSince<STILL_MS)return;
+  if(!lastReadSig||(moved&&diff(g,lastReadSig)>CHANGE)){lastReadSig=g;moved=false;readFrame()}
+  else{moved=false;camMode('','Watching for a move')}
+}
+async function keepAwake(){try{if(stream&&'wakeLock' in navigator&&document.visibilityState==='visible')wake=await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',keepAwake);
+async function startCam(){
+  if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){setStatus('The live camera needs this site to be opened over https.',true);return}
+  $('live').disabled=true;$('live').textContent='Starting…';
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
+  }catch(e){
+    stream=null;$('live').disabled=false;$('live').textContent='Start live camera';
+    setStatus(e?.name==='NotAllowedError'?'Camera access was blocked. Allow the camera for this site in your browser settings, then try again.':'Couldn\'t start the camera on this device.',true);return;
+  }
+  video.srcObject=stream;$('cam').hidden=false;await video.play().catch(()=>{});
+  $('live').disabled=false;$('live').textContent='Stop camera';$('readNow').hidden=false;
+  prevSig=null;lastReadSig=null;stillSince=performance.now();moved=false;camMode('','Hold steady…');
+  loop=setInterval(tick,250);keepAwake();
+  say('Camera on. I will tell you the best move each time the board changes.');
+}
+function stopCam(){clearInterval(loop);loop=null;stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;$('cam').hidden=true;$('readNow').hidden=true;$('live').textContent='Start live camera';wake?.release?.().catch(()=>{});wake=null}
+$('live').onclick=()=>{unlockVoice();stream?stopCam():startCam()};
+$('readNow').onclick=()=>{unlockVoice();if(stream){lastReadSig=sig();readFrame()}};
+
+// work out which legal move (by either side) turns the old position into the new one
+function findMove(nb){
+  const target=toPlace(nb);
+  for(const t of [S.turn,S.turn==='w'?'b':'w']){
+    let g;try{g=new Chess(toPlace(S.b)+' '+t+' '+castling(S.b)+' - 0 1')}catch(e){continue}
+    for(const m of g.moves({verbose:true})){g.move(m);const f=g.fen().split(' ');g.undo();
+      if(f[0]===target)return{m,turn:f[1],ep:f[3],color:t==='w'?'White':'Black'}}
+  }
+  return null;
+}
+
+// voice coach
+let pendingIntro='',lastSpeech='',voiceReady=false;
+const canSpeak='speechSynthesis' in window;
+function unlockVoice(){if(!canSpeak||voiceReady)return;voiceReady=true;const u=new SpeechSynthesisUtterance('');speechSynthesis.speak(u)}
+const NAMES={k:'king',q:'queen',r:'rook',b:'bishop',n:'knight',p:'pawn'};
+const sq=n=>n[0].toUpperCase()+' '+n[1];
+function spoken(m,color){
+  let t;
+  if(m.flags.includes('k'))t='castles kingside';else if(m.flags.includes('q'))t='castles queenside';
+  else t=`${NAMES[m.piece]} ${m.captured?'takes '+NAMES[m.captured]+' on':'to'} ${sq(m.to)}`;
+  if(m.promotion)t+=', promoting to a '+NAMES[m.promotion];
+  if(m.san.includes('#'))t+=', checkmate';else if(m.san.includes('+'))t+=', check';
+  return color?`${color} ${t.startsWith('castles')?t:'played '+t}`:t;
+}
+function say(text){lastSpeech=text;if(!canSpeak||!S.voice)return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang='en-US';speechSynthesis.speak(u)}
+function markVoice(){$('voice').setAttribute('aria-pressed',!!S.voice);$('voice').textContent='Voice coach: '+(S.voice?'on':'off')}
+$('voice').onclick=()=>{S.voice=!S.voice;markVoice();if(!S.voice&&canSpeak)speechSynthesis.cancel();else unlockVoice();save()};
+$('say').onclick=()=>{unlockVoice();say(lastSpeech)};
+
+// engine: started in the background at load so the first search is quick
+function startEngine(){if(engine)return engine;try{engine=new Worker('sf.js');engine.postMessage('uci');engine.postMessage('isready')}catch(e){engine=null}return engine}
+function check(){
+  let wk=0,bk=0;for(const r of S.b)for(const c of r){if(c==='K')wk++;if(c==='k')bk++}
+  if(wk!==1||bk!==1)return'Each side needs exactly one king.';
+  if(S.b[0].some(c=>c==='P'||c==='p')||S.b[7].some(c=>c==='P'||c==='p'))return'Pawns can\'t be on the first or last rank.';
+  const g=new Chess();if(!g.load(fen()))return'That position isn\'t valid. Check the pieces.';
+  const opp=new Chess(toPlace(S.b)+' '+(S.turn==='w'?'b':'w')+' - - 0 1');
+  if(opp.in_check())return(S.turn==='w'?'Black':'White')+' is in check but it\'s not their move. Check whose turn it is.';
+  if(g.in_checkmate())return'This position is already checkmate.';
+  if(g.in_stalemate())return'This position is stalemate: no legal moves.';
+  return null;
+}
+function san(uciMoves){const g=new Chess(fen());const out=[];for(const u of uciMoves){const m=g.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]||'q'});if(!m)break;out.push(m.san)}return out}
+function describe(m){
+  const nm={k:'King',q:'Queen',r:'Rook',b:'Bishop',n:'Knight',p:'Pawn'}[m.piece];
+  let t=`${nm} from ${m.from} to ${m.to}`;
+  if(m.flags.includes('k'))t='Castle kingside';else if(m.flags.includes('q'))t='Castle queenside';
+  else if(m.captured)t=`${nm} on ${m.from} takes the ${({q:'queen',r:'rook',b:'bishop',n:'knight',p:'pawn'})[m.captured]} on ${m.to}`;
+  if(m.promotion)t+=`, promoting to a ${({q:'queen',r:'rook',b:'bishop',n:'knight'})[m.promotion]}`;
+  if(m.san.includes('#'))t+=' — checkmate!';else if(m.san.includes('+'))t+=', with check';
+  return t;
+}
+$('go').onclick=()=>{
+  if(busy)return;
+  const bad=check();if(bad){$('err').textContent=bad;return}
+  const w=startEngine();if(!w){$('err').textContent='The engine could not start in this browser.';return}
+  busy=true;$('go').disabled=true;$('go').textContent='Thinking…';$('err').textContent='';
+  const f=fen();let score=null,pv=[],depth=0,lastUi=0;
+  const timer=setTimeout(()=>{$('err').textContent='The engine is taking too long. Try again.';done()},S.think+20000);
+  function done(){clearTimeout(timer);w.onmessage=null;busy=false;$('go').disabled=false;$('go').textContent='Find best move'}
+  w.onmessage=e=>{
+    const line=String(e.data);
+    if(line.startsWith('info')&&line.includes(' pv ')){
+      const d=line.match(/ depth (\d+)/),cp=line.match(/score cp (-?\d+)/),mt=line.match(/score mate (-?\d+)/),p=line.match(/ pv (.+)$/);
+      if(d)depth=+d[1];if(cp)score={cp:+cp[1]};if(mt)score={mate:+mt[1]};if(p)pv=p[1].trim().split(/\s+/);
+      const now=performance.now();if(now-lastUi>150){lastUi=now;$('go').textContent=`Thinking… depth ${depth}`}
+    }else if(line.startsWith('bestmove')){
+      const u=line.split(/\s+/)[1];done();
+      if(!u||u==='(none)'){$('err').textContent='No legal moves in this position.';return}
+      show(u,score,pv[0]===u?pv:[u],depth);
+    }
+  };
+  w.postMessage('stop');w.postMessage('ucinewgame');w.postMessage('position fen '+f);w.postMessage('go movetime '+S.think);
+};
+function show(u,score,pv,depth){
+  const g=new Chess(fen());const m=g.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]||'q'});
+  if(!m){$('err').textContent='The engine returned a move that doesn\'t fit this board.';return}
+  best={from:m.from,to:m.to,m};
+  const line=san(pv);
+  $('move').textContent=m.san;
+  $('moveText').textContent=describe(m);
+  let white=0,txt='';const sgn=S.turn==='w'?1:-1;
+  if(score&&'mate' in score){white=score.mate*sgn>0?1:-1;txt=(score.mate>0?'You':'Your opponent')+` can force mate in ${Math.abs(score.mate)}.`}
+  else if(score){const cp=score.cp*sgn;white=Math.tanh(cp/400);const pawns=score.cp/100;
+    txt=Math.abs(pawns)<0.3?'The position is about equal.':(pawns>0?`You're ahead by about ${pawns.toFixed(1)} pawns.`:`You're behind by about ${(-pawns).toFixed(1)} pawns.`);
+    txt+=` (White ${cp>=0?'+':''}${(cp/100).toFixed(2)})`}
+  $('evalbar').firstElementChild.style.width=(50+white*50)+'%';
+  $('evalText').textContent=txt+` · engine depth ${depth}`;
+  $('pv').textContent='';
+  if(line.length>1){const b=document.createElement('b');b.textContent='Likely continuation: ';$('pv').append(b,document.createTextNode(line.slice(0,10).join('  ')))}
+  $('result').style.display='block';
+  highlight();animateBest(true);
+  let ev='';
+  if(score&&'mate' in score)ev=(score.mate>0?' This forces mate in ':' The opponent can force mate in ')+Math.abs(score.mate)+'.';
+  else if(score){const p=score.cp/100;ev=Math.abs(p)<0.3?' The position is about equal.':p>0?` ${S.turn==='w'?'White':'Black'} is better by about ${Math.abs(p).toFixed(1)} pawns.`:` ${S.turn==='w'?'White':'Black'} is worse by about ${Math.abs(p).toFixed(1)} pawns.`}
+  say(pendingIntro+`Best move for ${S.turn==='w'?'White':'Black'}: ${spoken(m)}.`+ev);pendingIntro='';
+  if(matchMedia('(max-width:860px)').matches)document.querySelector('.frame').scrollIntoView({behavior:reduce?'auto':'smooth',block:'start'});
+}
+
+function save(){try{localStorage.setItem('chess-live',JSON.stringify({b:S.b,turn:S.turn,flip:S.flip,think:S.think,auto:!!S.auto,ep:S.ep||'-',voice:S.voice!==false}))}catch(e){}}
+function boot(d){if(d&&Array.isArray(d.b)&&d.b.length===8){S={...S,...d};$('sampleNote').textContent=''}markTool();buildSquares();render();save()}
+let saved={};try{saved=JSON.parse(localStorage.getItem('chess-live')||'{}')||{}}catch(e){}
+boot(saved);markVoice();if(!canSpeak){$('voice').hidden=true;$('say').hidden=true}
+
+
+setTimeout(startEngine,400);
+}
+</script>
+</body>
+</html>
